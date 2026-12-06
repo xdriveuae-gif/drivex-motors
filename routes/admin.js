@@ -495,6 +495,7 @@ router.get('/api/vehicles/export', requireAuth, async (req, res) => {
   const sheet = workbook.addWorksheet('Vehicles');
   sheet.columns = [
     { header: 'Title', key: 'title', width: 42 },
+    { header: 'Link', key: 'link', width: 12 },
     { header: 'Make', key: 'make', width: 16 },
     { header: 'Model', key: 'model', width: 18 },
     { header: 'Body Type', key: 'body_type', width: 14 },
@@ -515,6 +516,8 @@ router.get('/api/vehicles/export', requireAuth, async (req, res) => {
     const url = `${site.url}/vehicle/${v.id}`;
     sheet.addRow({
       title: `${v.year} ${v.title}`,
+      // Short clickable label; the full address stays in the URL column.
+      link: { text: 'View car', hyperlink: url },
       make: v.make,
       model: v.model,
       body_type: v.body_type || '',
@@ -532,8 +535,10 @@ router.get('/api/vehicles/export', requireAuth, async (req, res) => {
   sheet.getColumn('mileage').numFmt = '#,##0';
   sheet.getColumn('price').numFmt = '#,##0';
   // Clickable, and styled like a link so it reads as one.
-  sheet.getColumn('url').eachCell({ includeEmpty: false }, (cell, rowNumber) => {
-    if (rowNumber > 1) cell.font = { color: { argb: 'FF0563C1' }, underline: true };
+  ['link', 'url'].forEach((key) => {
+    sheet.getColumn(key).eachCell({ includeEmpty: false }, (cell, rowNumber) => {
+      if (rowNumber > 1) cell.font = { color: { argb: 'FF0563C1' }, underline: true };
+    });
   });
 
   // Whitelist rather than reflect req.query.status straight into the
