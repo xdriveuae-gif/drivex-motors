@@ -73,17 +73,28 @@ function ensureExclusiveOwnership(ownerPidPath) {
   process.exit(1);
 }
 
-function quickCheck(file) {
+// Returns 'ok', 'corrupt' or 'busy'. 'busy' means the file could not be checked
+// (locked by another process, or any other error that is not a corruption
+// report). A busy file must NEVER be treated as corrupt: on 7 Dec 2026 two
+// workers started seconds apart, the second saw "database is locked", treated
+// the healthy database as corrupt and moved it aside, leaving the live site on
+// an empty database.
+function checkFile(file) {
   let conn;
   try {
     conn = new Database(file, { readOnly: true, fileMustExist: true });
     const rows = conn.all('PRAGMA quick_check');
-    return rows.length === 1 && Object.values(rows[0])[0] === 'ok';
+    return rows.length === 1 && Object.values(rows[0])[0] === 'ok' ? 'ok' : 'corrupt';
   } catch (e) {
-    return false;
+    const msg = String((e && e.message) || e);
+    return /malformed|not a database|corrupt|disk image/i.test(msg) ? 'corrupt' : 'busy';
   } finally {
     try { conn && conn.close(); } catch (e) {}
   }
+}
+
+function quickCheck(file) {
+  return checkFile(file) === 'ok';
 }
 
 function listBackups(backupDir) {
@@ -154,7 +165,32 @@ function salvageInto(corruptFile, dbPath, schemaSql, overwrite) {
 }
 
 function repairIfCorrupt(dbPath, backupDir, schemaSql) {
-  if (!fs.existsSync(dbPath) || quickCheck(dbPath)) return;
+  if (!fs.existsSync(dbPath)) {
+    // A genuinely new install has no backups. If backups exist, the database
+    // file went missing: restore the newest healthy backup instead of quietly
+    // starting an empty site.
+    for (const backup of listBackups(backupDir)) {
+      if (!quickCheck(backup)) continue;
+      fs.copyFileSync(backup, dbPath);
+      console.error(`  ✗ Database file was missing. Restored the newest healthy backup ${path.basename(backup)}.`);
+      return;
+    }
+    return;
+  }
+
+  // Only a file that SQLite itself reports as damaged is repaired. A busy or
+  // unreadable one is retried, and if it stays busy the app refuses to start
+  // (Hostinger starts it again shortly) rather than set the live data aside.
+  let state = checkFile(dbPath);
+  for (let i = 0; state === 'busy' && i < 10; i++) {
+    sleepMs(500);
+    state = checkFile(dbPath);
+  }
+  if (state === 'ok') return;
+  if (state === 'busy') {
+    console.error('  ✗ Database is busy and could not be checked. Refusing to start; it will be checked again on the next start. Nothing was changed.');
+    process.exit(1);
+  }
 
   const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14);
   const aside = `${dbPath}.corrupt-${stamp}`;
@@ -163,18 +199,28 @@ function repairIfCorrupt(dbPath, backupDir, schemaSql) {
   try { fs.rmSync(dbPath + '.lock', { recursive: true, force: true }); } catch (e) {}
   try { fs.rmSync(dbPath + '-journal', { force: true }); } catch (e) {}
 
-  let restoredFrom = null;
-  for (const backup of listBackups(backupDir)) {
-    if (!quickCheck(backup)) continue;
-    fs.copyFileSync(backup, dbPath);
-    restoredFrom = path.basename(backup);
-    break;
-  }
+  try {
+    let restoredFrom = null;
+    for (const backup of listBackups(backupDir)) {
+      if (!quickCheck(backup)) continue;
+      fs.copyFileSync(backup, dbPath);
+      restoredFrom = path.basename(backup);
+      break;
+    }
 
-  const counts = salvageInto(aside, dbPath, schemaSql, !!restoredFrom);
-  console.error(restoredFrom
-    ? `  ✓ Restored backup ${restoredFrom}, then merged newer rows still readable in the corrupt file: ${JSON.stringify(counts)}`
-    : `  ✓ No usable backup — salvaged readable rows into a fresh database: ${JSON.stringify(counts)}`);
+    const counts = salvageInto(aside, dbPath, schemaSql, !!restoredFrom);
+    console.error(restoredFrom
+      ? `  ✓ Restored backup ${restoredFrom}, then merged newer rows still readable in the corrupt file: ${JSON.stringify(counts)}`
+      : `  ✓ No usable backup — salvaged readable rows into a fresh database: ${JSON.stringify(counts)}`);
+  } catch (e) {
+    // A half-finished recovery must not leave the site on an empty database.
+    // Put the original file back and stop; the next start tries again.
+    console.error('  ✗ Recovery failed, putting the original database back:', e && e.message);
+    try { fs.rmSync(dbPath, { force: true }); } catch (e2) {}
+    try { fs.rmSync(dbPath + '.lock', { recursive: true, force: true }); } catch (e2) {}
+    try { fs.renameSync(aside, dbPath); } catch (e2) { console.error('  ✗ Could not put it back:', e2.message); }
+    process.exit(1);
+  }
 }
 
 function startBackups(raw, dbPath, backupDir) {
