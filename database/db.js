@@ -42,12 +42,21 @@ const safety = require('./safety');
 const OWNER_PID_PATH = DB_PATH + '.owner.pid';
 const BACKUP_DIR = path.join(path.dirname(DB_PATH), 'backups');
 
+const SCHEMA_SQL = fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8');
+
+// One process at a time runs the start-up below (two workers starting together
+// is how the live database was set aside on 7 Dec 2026).
+const releaseStartLock = safety.acquireStartLock(DB_PATH + '.starting');
 safety.ensureExclusiveOwnership(OWNER_PID_PATH);
 try { fs.rmSync(DB_PATH + '.lock', { recursive: true, force: true }); } catch (e) {}
-safety.repairIfCorrupt(DB_PATH, BACKUP_DIR, fs.readFileSync(path.join(__dirname, 'schema.sql'), 'utf8'));
+safety.repairIfCorrupt(DB_PATH, BACKUP_DIR, SCHEMA_SQL);
+safety.recoverIfEmpty(DB_PATH, BACKUP_DIR, SCHEMA_SQL);
 
 const raw = new Database(DB_PATH);
 try { fs.writeFileSync(OWNER_PID_PATH, String(process.pid)); } catch (e) {}
+releaseStartLock();
+// If a newer copy takes over later, this one stops using the database at once.
+safety.watchOwnership(OWNER_PID_PATH, () => raw.close());
 
 // Relational integrity. (WAL isn't used with the wasm single-file backend;
 // the default rollback journal is correct and durable.)
