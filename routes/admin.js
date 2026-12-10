@@ -28,6 +28,7 @@ const db = require('../database/db');
 const site = require('../config/site');
 const { render } = require('../utils/render');
 const { parseFeatures } = require('../utils/helpers');
+const { matchVehicleIds, idsClause } = require('../utils/search');
 const { requireAuth, requireEditor, requireAdmin, requireSession, redirectIfAuthed, sessionTag, canEdit } = require('../middleware/auth');
 const totp = require('../utils/totp');
 const {
@@ -168,12 +169,9 @@ function getVehicleOr404(id, res) {
 function buildVehicleWhere(query) {
   const where = [];
   const params = [];
-  const q = (query.q || '').trim();
-  if (q) {
-    where.push('(v.title LIKE ? OR v.make LIKE ? OR v.model LIKE ? OR v.vin LIKE ?)');
-    const like = `%${q}%`;
-    params.push(like, like, like, like);
-  }
+  // Smart search: every word, any order, any field, small typos allowed.
+  const ids = matchVehicleIds(db, query.q, { withDescription: true });
+  if (ids) where.push(idsClause(ids));
   if (query.status === 'sold') where.push('v.is_sold = 1');
   if (query.status === 'available') where.push('v.is_sold = 0');
   if (query.status === 'reserved') where.push('v.is_reserved = 1');

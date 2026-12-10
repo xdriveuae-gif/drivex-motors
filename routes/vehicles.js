@@ -13,6 +13,7 @@
 const express = require('express');
 const db = require('../database/db');
 const { parseFeatures } = require('../utils/helpers');
+const { matchVehicleIds, idsClause } = require('../utils/search');
 
 const router = express.Router();
 
@@ -76,12 +77,11 @@ router.get('/vehicles', async (req, res, next) => {
   if (req.query.sold === '1') where.push('v.is_sold = 1');          // only sold (Sold page)
   else if (req.query.include_sold !== '1') where.push('v.is_sold = 0'); // default: hide sold
 
+  // Smart search: every word, any order, any field, small typos allowed.
+  // Published/sold rules above still apply, so customers only see public cars.
   if (q) {
-    where.push(
-      '(v.title LIKE ? OR v.make LIKE ? OR v.model LIKE ? OR v.description LIKE ? OR v.color LIKE ?)'
-    );
-    const like = `%${q}%`;
-    params.push(like, like, like, like, like);
+    const ids = await withDbRetry(() => matchVehicleIds(db, q, { withDescription: true }));
+    if (ids) where.push(idsClause(ids));
   }
 
   const exact = { make: 'v.make', model: 'v.model', fuel_type: 'v.fuel_type', body_type: 'v.body_type', transmission: 'v.transmission' };
