@@ -115,7 +115,7 @@ function tokenMatches(variants, hay, fuzzy) {
   }
   if (!fuzzy) return false;
   const t = variants[0];
-  if (t.length < 4 || /^\d+$/.test(t)) return false;          // no guessing on short words or numbers
+  if (t.length < 4 || /\d/.test(t)) return false;             // no guessing on short words or anything with a number ("100k")
   const max = t.length >= 7 ? 2 : 1;
   return hay.words.some((w) => w.length >= 3 && editDistance(t, w, max) <= max);
 }
