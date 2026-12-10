@@ -89,8 +89,13 @@
     } catch (e) { /* keep defaults */ }
   }
 
+  var loadSeq = 0;
   async function load() {
-    tbody.innerHTML = '<tr><td colspan="11" class="muted ta-center">Loading…</td></tr>';
+    // Keep the current rows on screen (dimmed) while the new results load,
+    // and ignore answers that arrive after a newer search was started.
+    var seq = ++loadSeq;
+    if (tbody.querySelector('tr[data-id]')) tbody.style.opacity = '0.5';
+    else tbody.innerHTML = '<tr><td colspan="11" class="muted ta-center">Loading…</td></tr>';
     var p = new URLSearchParams();
     if (state.q) p.set('q', state.q);
     if (state.status) p.set('status', state.status);
@@ -101,9 +106,13 @@
     p.set('page', state.page); p.set('limit', state.limit);
     try {
       var res = await DXA.api.get('/admin/api/vehicles?' + p.toString());
+      if (seq !== loadSeq) return;
       render(res.data, res.pagination);
     } catch (e) {
+      if (seq !== loadSeq) return;
       tbody.innerHTML = '<tr><td colspan="11" class="muted ta-center">Failed to load.</td></tr>';
+    } finally {
+      if (seq === loadSeq) tbody.style.opacity = '';
     }
   }
 
@@ -187,7 +196,7 @@
   }
 
   var debounce = function (fn, w) { var t; return function () { var a = arguments, c = this; clearTimeout(t); t = setTimeout(function () { fn.apply(c, a); }, w); }; };
-  search.addEventListener('input', debounce(function () { state.q = search.value.trim(); state.page = 1; load(); }, 350));
+  search.addEventListener('input', debounce(function () { state.q = search.value.trim(); state.page = 1; load(); }, 200));
   statusSel.addEventListener('change', function () { state.status = statusSel.value; state.page = 1; load(); });
   sortSel.addEventListener('change', function () { state.sort = sortSel.value; state.page = 1; load(); });
   if (pageSizeSel) {

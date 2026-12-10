@@ -56,7 +56,10 @@ function ensureExclusiveOwnership(ownerPidPath) {
   if (ownerPid === process.pid || !isPidAlive(ownerPid)) return;
 
   console.log(`  Previous instance (pid ${ownerPid}) is still running — waiting for it to release the database...`);
-  if (waitUntilDead(ownerPid, 5000)) return;
+  // A short grace period, then ask it to stop: waiting longer only made the
+  // first visitor after an idle spell wait (Hostinger often leaves the old
+  // worker running).
+  if (waitUntilDead(ownerPid, 1000)) return;
 
   if (looksLikeNodeProcess(ownerPid)) {
     console.warn(`  pid ${ownerPid} did not exit — asking it to shut down (SIGTERM).`);

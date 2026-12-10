@@ -108,13 +108,17 @@
     state.page = 1; load();
   }
 
+  var loadSeq = 0;
   async function load() {
+    var seq = ++loadSeq;   // ignore answers that arrive after a newer search started
     showSkeletons();
     var c = controls();
     try {
       var res = await DX.api.get('/api/vehicles?' + apiQS(c, state.page, PER_PAGE));
+      if (seq !== loadSeq) return;
       render(res.data, res.pagination);
     } catch (e) {
+      if (seq !== loadSeq) return;
       grid.innerHTML = '<p class="muted ta-center" style="grid-column:1/-1">Unable to load inventory. Please retry.</p>';
     }
     updateChips(c); syncUrl(c);
@@ -167,7 +171,7 @@
   }
 
   function bindEvents() {
-    searchInput.addEventListener('input', DX.debounce(function () { state.page = 1; load(); }, 350));
+    searchInput.addEventListener('input', DX.debounce(function () { state.page = 1; load(); }, 200));
     sortSelect.addEventListener('change', function () { state.page = 1; load(); });
     makeSel.addEventListener('change', function () { populateModels(makeSel.value); state.page = 1; load(); });
     [modelSel, bodySel, fuelSel, transSel, yMin, yMax, pMin, pMax, mMax].forEach(function (el) {
